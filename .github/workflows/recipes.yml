@@ -1,0 +1,39 @@
+name: Recipes
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  PORTO_CLI_REV: 839ec4fc8f6bd8f00b187b9eb2f6095a78773ccb
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup show
+      - name: Install pinned Porto CLI
+        run: cargo install --git https://github.com/getporto/porto.git --rev "$PORTO_CLI_REV" --locked --root "$RUNNER_TEMP/porto" porto-cli
+      - name: Validate recipe JSON files and index
+        shell: bash
+        run: |
+          set -euo pipefail
+          porto="$RUNNER_TEMP/porto/bin/porto"
+          mapfile -d '' recipes < <(git ls-files -z -- ':(glob)recipes/**/recipe.json')
+          for recipe in "${recipes[@]}"; do
+            echo "::group::Validate $recipe"
+            "$porto" recipe validate "$recipe"
+            echo "::endgroup::"
+          done
+          "$porto" recipe index --recipes-dir recipes --output /tmp/recipes-index.json
+          if ! diff -u recipes/index.json /tmp/recipes-index.json; then
+            echo 'recipes/index.json is stale. Run: porto recipe index --recipes-dir recipes --output recipes/index.json' >&2
+            exit 1
+          fi
